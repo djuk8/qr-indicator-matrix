@@ -1,0 +1,25 @@
+# Data and cache directories — large/binary, released separately
+pickles/
+ckpts/
+spectral_runs/
+archive/
+old_ribbons/
+ 
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+ 
+# Logs
+*.log
+asymptote_big.log
+sweep*.log
+ 
+# Stray files
+.,
+ 
+# OS / editor
+.DS_Store
+*.swp
+*~
+*.log
