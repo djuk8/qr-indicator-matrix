@@ -1,244 +1,174 @@
-# Ribbon Decomposition — Spectral Toolkit
+# QR-Indicator-Matrix Toolkit
 
-Computational toolkit for the paper
-*"The Quadratic-Residue Indicator Matrix: Spectral Structure and a Vectorized
-Algorithm for Joint Bateman-Horn Singular Series"* (djuk8, 2026).
+Computational companion to
 
-This repository contains the spectral-analysis pipeline: the code that builds
-and analyzes the quadratic-residue indicator matrix **M**, the vectorized
-algorithm for joint Bateman-Horn singular series (the paper's headline
-algorithmic result), and the scripts behind the empirical and analytical
-findings.
+> M. Vojvoda, *Squarefree-Class Structure in Quadratic-Residue Indicator
+> Matrices and a Vectorized Computation of Prime-Input Singular Series* (2026).
 
-> The earlier ribbon-framework / admissible-tuple exploration (the May 2026
-> pre-spectral work) is **not** in this repository — it lives in a separate
-> archive. This repo is scoped to the spectral paper.
+The object of study is the binary indicator matrix **M ∈ {0,1}^{P×K}**: rows are
+the first P primes, columns are offsets k, and M[i, j] = 1 iff −k_j is a nonzero
+quadratic residue mod p_i. Its columns encode the local factors of the joint
+prime-input Bateman–Horn singular series for the systems q² + k with q prime.
+
+This repository contains the algorithm and analyses behind the paper, plus a
+self-contained companion (`minimal_diameter/`) for a short separate note.
 
 ---
 
-## What the toolkit does
+## The paper's results, and where they live
 
-The object of study is the binary matrix **M** ∈ {0,1}^(P × 2K): rows are the
-first P primes, columns are offsets k ∈ [−K, K]\{0}, and M[i,j] = 1 iff −k_j is
-a non-zero quadratic residue mod p_i. This matrix encodes the local factors of
-the joint Bateman-Horn singular series for systems q² + k.
+**1. A vectorized algorithm for the joint singular series — the headline.**
+The columns of **M** organize into *squarefree-class indicators*
+𝟙_d(p) = (1 + (−d/p))/2. By an elementary Legendre-multiplicativity argument
+(Proposition 2.1) — columns in the same squarefree class agree off the dividing
+primes, and columns in distinct classes disagree at density ½ — these indicators
+are exactly the data needed to evaluate the joint prime-input singular series.
+Caching them across a family gives a vectorized algorithm with measured speedups
+up to **139× at P_count = 10⁶** (batch of 500), agreeing with direct computation
+to **relative error < 10⁻¹³** (not bit-identical — the summation order differs).
 
-Three things come out of analyzing it:
+→ `core/spectral_joint_S.py` (the algorithm), `benchmarks/` (the speedups).
 
-1. **A fast algorithm.** The squarefree-class indicators that appear as left
-   singular vectors of M are exactly the data needed to compute joint singular
-   series. Exploiting this gives a vectorized algorithm with measured speedups
-   up to 139× at P_count = 10⁶ (bit-perfect against direct computation).
+> The squarefree-class indicators were first found as the left singular vectors
+> of **M**; the paper derives them from Legendre multiplicativity instead, so no
+> SVD is needed for the algorithm. The spectral viewpoint, and the c-surface it
+> exposes, are exploratory and are **not** part of this paper — see *Exploratory*
+> below.
 
-2. **An empirical structural law.** The "universal correction" c(K,P) — the
-   class-independent additive bonus in the inner spectral law — has measurable
-   structure across factor 250 in P and factor 320 in K/P.
-   *(Note: the precise functional form of c(K,P) is under active
-   characterization — see "Current status" below.)*
+**2. A closed-form asymptotic for ‖c₁‖².**
+The squared norm of the centered class-d = 1 column has a closed-form asymptotic
+in terms of the prime zeta value P(2), the Dirichlet L-value L(1, χ₋₁) = π/4, and
+the Mertens–Meissel constant for χ₋₁, with offset ≈ −0.1169. Verified against
+data to 4–5 decimals.
 
-3. **A heuristic analytical derivation.** The squared norm ‖c_d‖² of the
-   centered class column has a closed-form asymptotic expression in terms of
-   the prime zeta function, the Dirichlet L-value L(1,χ₋₁) = π/4, and the
-   Mertens-Meissel constant for χ₋₁. Verified against data to 4–5 decimals.
+→ `derivation/`.
+
+**3. Finite-sample consistency checks.**
+The algorithm's output is compared against direct per-prime computation across
+singletons, pairs, triples, quadruples and quintuples.
+
+→ `benchmarks/`.
 
 ---
 
 ## Repository layout
 
 ```
-core/          the spectral computation pipeline (build M, sweep, the algorithm)
-analysis/      scripts that read the pickle dataset and characterize c(K,P)
-derivation/    Phase A heuristic-derivation scripts (the ‖c_d‖² analytical work)
-benchmarks/    speedup measurements for the joint-S algorithm
-RMT/           random-matrix-theory tests (Marchenko-Pastur edge)
-audit/         data-hygiene and consistency-checking scripts
-archive/       superseded scripts, kept for history — do not build on these
+core/             the indicator matrix and the vectorized algorithm
+benchmarks/       speedup and consistency checks for the algorithm
+derivation/       the ‖c₁‖² closed-form asymptotic (Phase A)
+analysis/         c-surface characterization        [exploratory — see below]
+RMT/              random-matrix-theory tests        [exploratory — see below]
+audit/            data-hygiene / consistency scripts for the sweep dataset
+minimal_diameter/ self-contained companion to the separate q²+k diameter note
 ```
-
-Data and cache directories (`pickles/`, `ckpts/`, `spectral_runs/`) are
-git-ignored — see "The dataset" below.
 
 ---
 
 ## Dependencies
 
-- Python 3.10+
-- `numpy`
-- `gmpy2` — fast Legendre symbols and Tonelli-Shanks square roots
-- standard library: `pickle`, `multiprocessing`, `glob`, `math`
-
-No GPU required. The sweep scripts use `multiprocessing`; worker counts are
-command-line tunable.
+- Python 3.12 (developed on CPython 3.12.3)
+- `numpy` (2.4.4 in the paper's runs)
+- `gmpy2` — fast Legendre symbols and square roots
+- `sympy` — used by `minimal_diameter/`
 
 ```bash
-pip install numpy gmpy2
+pip install -r requirements.txt
+```
+
+No GPU is required. The reported algorithm timings were measured on an
+**AMD Ryzen 9 5950X (16 cores / 32 threads), 256 GiB RAM, Ubuntu 24.04**. The
+exploratory large-P sweeps below were run on a many-core workstation.
+
+---
+
+## Reproducing the paper's results
+
+**The algorithm and its benchmarks** (fast, no dataset needed):
+
+```bash
+python benchmarks/benchmark_spectral_S.py   # consistency vs direct + speedup table
+python benchmarks/benchmark_big.py          # larger P_count / batch timings
+```
+
+**The ‖c₁‖² asymptotic** (reads the sweep dataset; see *The dataset*):
+
+```bash
+python derivation/verify_norm_sq_baseline.py --pickles-dir ./pickles  # ‖c_d‖² ~ P/4
+python derivation/predict_norm_sq_offset.py  --pickles-dir ./pickles  # offset, per cell
 ```
 
 ---
 
-## Workflow: from zero to results
+## Exploratory — spectral structure and the c-surface (future work)
 
-The pipeline has three stages. Stage 1 (the sweep) is the expensive one and
-produces the dataset; stages 2 and 3 are fast and read that dataset.
-
-### Stage 1 — generate the dataset (the spectral sweep)
-
-The sweep computes, for each (P, K) cell, the centered Gram matrix M·Mᵀ via
-memory-efficient streaming, extracts the singular values and per-class data,
-and writes one pickle per cell into `pickles/`.
-
-**Standard sweep** over the core (P, K/P) grid:
+The following are **not** part of the paper above; they are the discovery-path
+spectral analysis, slated for separate future work. The "universal correction"
+c(K, P) — the class-independent additive term in the inner spectral law — has
+measurable structure, but **its precise functional form is unresolved**: the
+per-P log-linear fit is a limited-window approximation, not the true form (see
+`analysis/window_comparability_check.py`). Treat any reported `b(P)` as
+window-dependent.
 
 ```bash
+# generate the (P, K) dataset (the expensive stage; resume-safe)
 python core/spectral_sweep_driver.py --pickles-dir ./pickles
-```
 
-**Large-P tiered sweep** (for the asymptotic regime, multi-core hardware):
+# c-surface analyses (read ./pickles; --depth 30 standard, depth ≥ 6 required)
+python analysis/parameter_table_depth12.py    --pickles-dir ./pickles --depth 30
+python analysis/exp_A_scaling_depth.py         --pickles-dir ./pickles --depth 30
+python analysis/window_comparability_check.py  --pickles-dir ./pickles --depth 30
+python analysis/depth_dip_check.py             --pickles-dir ./pickles
 
-```bash
-# Tier 1: fill mid-P gaps P=10k..50k   (8 workers x 8 BLAS threads)
-python core/asymptote_sweep_big.py --tiers 1 --pickles-dir ./pickles
-
-# Tier 2: the P=100k column            (4 workers x 16 BLAS threads)
-python core/asymptote_sweep_big.py --tiers 2 --pickles-dir ./pickles
-
-# Tier 3: the P=200k column            (1 worker x 32 BLAS threads, memory-bound)
-python core/asymptote_sweep_big.py --tiers 3 --pickles-dir ./pickles
-
-# preview what each tier will run, without running:
-python core/asymptote_sweep_big.py --tiers 1,2,3 --dry-run
-```
-
-Both sweep drivers are **resume-safe**: re-running the same command skips
-cells that already have a complete pickle, and individual cells checkpoint
-chunk-by-chunk, so an interrupted run picks up where it stopped. Launch long
-sweeps under `nohup`:
-
-```bash
-nohup python core/asymptote_sweep_big.py --tiers 1 > sweep.log 2>&1 &
-tail -f asymptote_big.log
-```
-
-**A single cell**, for testing:
-
-```bash
-python -c "import sys; sys.path.insert(0,'core'); \
-from spectral_sweep_driver import run_one; \
-run_one(10000, 2_000_000, output_dir='./pickles', verbose=True)"
-```
-
-**Check sweep coverage** — which grid cells are present vs missing:
-
-```bash
-python audit/sweep_status.py --pickles-dir ./pickles
-```
-
-### Stage 2 — verify dataset integrity
-
-After a sweep, confirm the pickles are internally consistent and use uniform
-conventions (run before trusting any analysis):
-
-```bash
-python audit/audit_consistency.py --pickles-dir ./pickles
-python audit/verify_pickles.py    --pickles-dir ./pickles
-```
-
-### Stage 3 — analyze the c-surface
-
-All analysis scripts read `./pickles` and take `--depth N` (the spectral
-readout depth; depth=30 is the working standard, depth ≥ 6 required — rank-1
-has finite-P mixing artifacts).
-
-```bash
-# per-P parameter table at depth 30
-python analysis/parameter_table_depth12.py --pickles-dir ./pickles --depth 30
-
-# scaling analysis: per-P fits + AIC model comparison
-python analysis/exp_A_scaling_depth.py --pickles-dir ./pickles --depth 30
-
-# direct measurement of c at fixed K/P values across P
-python analysis/direct_kappa_depth.py --pickles-dir ./pickles --depth 30
-
-# functional-form diagnostic: is the per-P fit window-stable?
-python analysis/window_comparability_check.py --pickles-dir ./pickles --depth 30
-
-# rank-1 vs depth>=6 sanity check (proves rank-1 dips are artifacts)
-python analysis/depth_dip_check.py --pickles-dir ./pickles
-```
-
-### The heuristic derivation (Phase A)
-
-These verify and evaluate the closed-form ‖c_d‖² result:
-
-```bash
-# Step 1: verify  ||c_d||^2 ~ P/4  empirically
-python derivation/verify_norm_sq_baseline.py --pickles-dir ./pickles
-
-# Step 2: analytical prediction of the offset, compared per-pickle
-python derivation/predict_norm_sq_offset.py --pickles-dir ./pickles
-
-# Step 2: high-precision evaluation of the asymptotic constants
-#         (prime zeta P(2), the chi_{-1} character sum, B_{chi_{-1}})
-python derivation/asymptotic_constants.py --max-P 1000000
-```
-
-### The algorithm and its benchmarks
-
-```bash
-# verify the vectorized joint-S algorithm is bit-perfect vs direct,
-# and run the scaling benchmark (produces the 21x/71x/124x/139x numbers)
-python benchmarks/benchmark_spectral_S.py
-python benchmarks/benchmark_big.py
-
-# random-matrix-theory test: does the M_c bulk follow Marchenko-Pastur?
+# random-matrix-theory edge test
 python RMT/spectral_rmt_test.py
+```
+
+After a sweep, the audit scripts check the dataset is internally consistent:
+
+```bash
+python audit/audit_consistency.py    --pickles-dir ./pickles
+python audit/verify_pickles.py       --pickles-dir ./pickles
+python audit/audit_and_recompute_c.py --pickles-dir ./pickles
+```
+
+---
+
+## The minimal-diameter note
+
+`minimal_diameter/` is a self-contained companion to a separate short note on
+admissible q² + k constellations (it has its own README and depends only on
+`sympy`):
+
+```bash
+cd minimal_diameter
+python verify_minimal_diameter.py     # construction + worked example
+python extremal_frontier.py --tmax 11  # exhaustive frontier vs OEIS A008407
 ```
 
 ---
 
 ## The dataset
 
-The analysis and derivation scripts need a directory of `.pkl` files, one per
-(P, K) cell, produced by Stage 1. The full dataset behind the paper is ~128
-cells spanning P ∈ [200, 50000] and K/P ∈ [25, 8000].
+The exploratory analysis and the ‖c₁‖² derivation read a directory of `.pkl`
+files, one per (P, K) cell, produced by the sweep. The pickle directory is
+git-ignored (large and binary) and should be released as a separate data
+artifact so the analyses can be reproduced without re-running the multi-day
+sweep. Each pickle stores, per cell, the per-class data (`norm_sq`,
+`sigma_obs`, `C_est`) and the correction `c` at several spectral readout depths.
 
-Regenerating it from scratch takes roughly a day on a 64-core workstation.
-The pickle directory is **not** committed to git (it is binary and large);
-it should be released as a separate data artifact so the analysis can be
-reproduced without re-running the multi-day sweep.
-
-Each pickle stores, for one (P, K) cell: the per-class data (`norm_sq`,
-`sigma_obs`, `C_est`), the universal correction `c` at multiple spectral
-readout depths {6, 12, 18, 24, 30, ...}, and `c_rank1`.
+See `SCRIPT_MANIFEST.md` for a per-file description.
 
 ---
 
-## Current status (May 2026)
+## License and citation
 
-The toolkit is under active development. Two things to know if you are reading
-the code against the paper:
-
-1. **The vectorized algorithm (`core/spectral_joint_S.py`) and the ‖c_d‖²
-   derivation (`derivation/`) are settled** and bit-perfect / 5-decimal
-   verified respectively.
-
-2. **The functional form of the c-surface is under active characterization.**
-   The per-P log-linear fit performed by `analysis/exp_A_scaling_depth.py` is
-   known to be a limited-window approximation, not the true functional form —
-   the curvature in c vs log(K/P) is a structured function of P. A dedicated
-   functional-form analysis is in progress. Treat the `b(P)` values reported by
-   the depth-aware analysis scripts as window-dependent until that work lands.
-
-See `SCRIPT_MANIFEST.md` for a per-file description of every script.
-
----
-
-## Citation
-
-If you use this toolkit, please cite the paper (details on publication).
+Code is released under the MIT License (see `LICENSE`). If you use it, please
+cite the paper (bibliographic details on publication).
 
 ## Acknowledgments
 
 Computational implementation and empirical exploration were carried out in
-iterative collaboration with Anthropic's Claude (Opus 4.7). The author retains
-full responsibility for the mathematical content and conclusions.
+iterative collaboration with Anthropic's Claude. The author retains full
+responsibility for the mathematical content and all conclusions, and every
+empirical claim was verified by direct computation.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 asymptote_sweep_big.py — focused sweep on the upgraded hardware
-(64 cores, 512 GB RAM) targeting the asymptotic-b(P) question.
+(a large-memory workstation) targeting the asymptotic-b(P) question.
 
 Tier 1 (foundation, ~3-6 hr): fill in P=10000, 15000, 20000, 30000, 50000
 to 7-9 K/P points each.
@@ -18,13 +18,13 @@ Memory budgets per cell (with the new 512 GB):
   P=100000: gram 80 GB, runs comfortably
   P=200000: gram 320 GB, runs but only 1 at a time (2 × 320 = 640 > 512 GB)
 
-Parallel strategy (64 cores):
-  Tier 1 (small/mid P): 8 workers × 8 BLAS threads = 64 cores. Each cell
+Parallel strategy:
+  Tier 1 (small/mid P): 8 workers × 8 BLAS threads = 64 threads. Each cell
                         up to ~40 GB, so 8 concurrent = 320 GB peak —
                         comfortably under 512 GB without swap.
                         (16 × 4 was tried initially but P=20000 cells
                         pushed total memory to 640+ GB, triggering swap.)
-  Tier 2 (P=100000):    4 workers × 16 BLAS threads = 64 cores. Per-cell
+  Tier 2 (P=100000):    4 workers × 16 BLAS threads = 64 threads. Per-cell
                         memory 80 GB × 4 = 320 GB (comfortable).
   Tier 3 (P=200000):    1 worker × 32 BLAS threads. Single cell at a time
                         (memory constraint). BLAS past 32 has diminishing
@@ -105,6 +105,8 @@ TIER_2 = [
     (100000, 10_000_000),  # K/P = 100
     (100000, 20_000_000),  # K/P = 200
     (100000, 50_000_000),  # K/P = 500
+    (100000, 100_000_000),  # K/P = 1000  ← new
+    (100000, 200_000_000),  # K/P = 2000  ← new
 ]
 
 TIER_3 = [
@@ -113,6 +115,8 @@ TIER_3 = [
     (200000, 10_000_000),  # K/P = 50
     (200000, 20_000_000),  # K/P = 100
     (200000, 40_000_000),  # K/P = 200
+    (200000, 100_000_000),  # K/P = 500   ← new
+    (200000, 200_000_000),  # K/P = 1000  ← new
 ]
 
 
@@ -222,7 +226,7 @@ def main():
     tiers = sorted(int(t.strip()) for t in args.tiers.split(','))
     
     tier_defs = {
-        # Tier 1: 8 workers × 8 BLAS threads = 64 cores.
+        # Tier 1: 8 workers × 8 BLAS threads = 64 threads.
         # 8 × ~40 GB per cell = 320 GB peak, fits in 512 GB without swap.
         # (16 × 4 was tried initially and caused 60 GB of swap on heavy cells.)
         1: (TIER_1, 8, 8, 'TIER 1: fill mid-P gaps (P=10k..50k)'),

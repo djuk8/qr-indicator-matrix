@@ -13,7 +13,7 @@ Two questions:
   TEST 2: Does the top-σ of subsampled-M follow Tracy-Widom (real)?
 
 Output: tight summary, no log dumps.
-Estimated runtime: ~5-10 min on shredder.local.
+Estimated runtime: ~5-10 min on a workstation.
 """
 
 import numpy as np
