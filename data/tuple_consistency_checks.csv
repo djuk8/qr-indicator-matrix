@@ -1,0 +1,8 @@
+# Section 4.3: prime-input prediction vs observation for the top tuple of each size.
+# S at P_count=1e4; observed = primes q among first 2000 with q^2+k_i prime for all i;
+# predicted = (1/N) sum_q S * prod_i 1/log(q^2+k_i), N=2000.
+tuple_type,offsets,S,observed_count,observed_rate,predicted_rate,obs_over_pred
+pair,"-398;462",53.27,383,0.1915,0.1920,0.997
+triple,"-9588;-6888;-1722",439.89,170,0.0850,0.0948,0.897
+quadruple,"-9588;-6888;-1722;-398",3214.49,87,0.0435,0.0444,0.979
+quintuple,"-2910;-1722;-1592;-1482;-398",20068.16,43,0.0215,0.0208,1.035

@@ -1,0 +1,16 @@
+# Section 5.4, Table 2: offset across squarefree classes at P=1000, K/P=8000.
+# empirical from exact finite-K row means; predicted from the closed form with chi_{-d}
+# and the -1/2 sum_{p|d, p odd} 1/p correction.
+d,empirical_offset,predicted_offset,residual
+1,-0.11625,-0.11626,0.00000
+2,0.04622,0.04624,-0.00002
+3,-0.18699,-0.18699,0.00000
+5,0.07166,0.07166,0.00000
+6,-0.01556,-0.01557,0.00001
+7,-0.32021,-0.32024,0.00002
+10,-0.08827,-0.08824,-0.00003
+15,-0.33265,-0.33263,-0.00002
+21,-0.04822,-0.04827,0.00004
+-2,-0.23009,-0.23006,-0.00002
+-3,-0.27371,-0.27372,0.00000
+-7,-0.05038,-0.05041,0.00003

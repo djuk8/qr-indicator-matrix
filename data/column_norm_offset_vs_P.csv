@@ -1,0 +1,11 @@
+# Section 5.4, Table 1: centered class-column-norm offset for d=1 vs P.
+# empirical = ||c_1||^2 - P/4 read from the streaming computation at the listed K/P cell;
+# predicted = three-term closed form (Section 5.3) summed over the actual first P odd primes.
+P,K_over_P,empirical_offset,predicted_offset,residual
+200,8000,-0.11425,-0.11425,0.00000
+500,8000,-0.11610,-0.11606,-0.00004
+1000,8000,-0.11625,-0.11626,0.00001
+3000,8000,-0.11642,-0.11644,0.00002
+10000,4000,-0.11684,-0.11679,-0.00005
+30000,1000,-0.11676,-0.11691,0.00015
+50000,500,-0.11736,-0.11685,-0.00051
