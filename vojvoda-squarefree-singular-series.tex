@@ -1,0 +1,435 @@
+\documentclass[11pt]{amsart}
+
+\usepackage{amsmath,amssymb}
+\usepackage[margin=1.15in]{geometry}
+\usepackage{array}
+
+% Legendre / Kronecker symbol
+\newcommand{\leg}[2]{\bigl(\tfrac{#1}{#2}\bigr)}
+% Visible placeholder for items the author fills manually
+\newcommand{\todo}[1]{\textbf{$\langle$#1$\rangle$}}
+
+\newtheorem{proposition}{Proposition}[section]
+
+\begin{document}
+
+\title[Squarefree-class structure and prime-input singular series]{Squarefree-Class Structure in Quadratic-Residue Indicator Matrices and a Vectorized Computation of Prime-Input Singular Series}
+
+\author{Mario Vojvoda}
+\address{Independent researcher}
+\email{mario@ecoblox.io}
+\urladdr{ORCID: 0009-0003-5697-0102}
+
+\date{June 2026}
+
+\subjclass[2020]{11N32, 11Y16, 11Y60}
+\keywords{prime numbers, Bateman--Horn conjecture, quadratic residues, singular series, Legendre symbol, computational number theory, Mertens constants, Dirichlet characters}
+
+\begin{abstract}
+We study the quadratic-residue indicator matrix $M \in \{0,1\}^{P \times 2K}$, recording whether $-k$ is a non-zero quadratic residue modulo each of the first $P$ primes for offsets $k \in [-K, K]$. Because residue status depends only on the signed squarefree part of $k$, the columns of $M$ fall into classes that agree at every prime not dividing the offsets and, for distinct classes, disagree on a set of primes of natural density $\tfrac12$ (Proposition~\ref{prop:classes}). This lets a single class indicator, computed once and reused, serve the prime-input singular series of every tuple $q^2 + k_i$ touching that class. We derive the prime-input local product by adapting the Bateman--Horn heuristic to prime arguments, and give a vectorized algorithm for it, verified against direct computation to relative error below $10^{-13}$; its per-class caching yields a speedup that scales with class reuse, reaching ${\sim}60\times$ on clustered beam-search batches over a fair baseline and single digits on generic ones. We report finite-sample consistency checks of the predictions against observed prime counts across four tuple sizes and the classical primorial case, and derive a closed-form asymptotic for the centered class-column norm in terms of the prime zeta function, the value $L(1, \chi_{-d})$, and Mertens--Meissel constants, verified numerically across squarefree classes.
+\end{abstract}
+
+\maketitle
+
+\section{Introduction}
+
+The Bateman--Horn conjecture \cite{BatemanHorn1962} predicts the asymptotic density of primes among the values of integer polynomials. We consider the family $q^2 + k$ evaluated at prime arguments $q$: for a tuple of offsets $T = (k_1, \dots, k_t)$, the prediction is that the proportion of primes $q$ for which every $q^2 + k_i$ is prime behaves like $S(T) \cdot \prod_i 1/\log(q^2 + k_i)$, where $S(T)$ is a product of local factors over primes --- the \emph{prime-input singular series} (defined and derived in Section~\ref{sec:matrix}). Because $q$ ranges over primes rather than all integers, this is a prime-input \emph{analogue} of the Bateman--Horn setting rather than an instance of it: the local densities, and hence $S(T)$, differ from the classical integer-input singular series (\S\ref{subsec:localfactor}).
+
+The direct computation of $S(T)$ truncated at the first $P$ primes iterates over primes, counting obstructed residues at each via Legendre-symbol evaluations and Tonelli--Shanks square-root extractions \cite{CrandallPomerance2005}. The cost is $O(P \cdot t)$ per tuple, with a large constant from per-prime arithmetic. When many tuples must be scored --- as in beam search for high-$S$ tuples --- the direct method repeats essentially identical per-prime work across tuples.
+
+This paper exploits an elementary structural fact to eliminate that repetition. Whether $-k$ is a quadratic residue mod $p$ depends only on the \emph{signed squarefree part} of $k$, because $\leg{d m^2}{p} = \leg{d}{p}$ by multiplicativity of the Legendre symbol. Consequently the QR-indicator data for all offsets in a squarefree class is, away from the finitely many primes dividing each offset, a single function of $p$ --- the class indicator $\mathbf{1}_d(p)$ --- computable once and reusable across every tuple touching that class; the exceptional small primes are treated exactly by the algorithm (\S\ref{subsec:omega}). Section~\ref{sec:matrix} states this precisely (Proposition~\ref{prop:classes}, with proof, including the converse: distinct classes disagree at half of all primes), and derives the prime-input local product from the Bateman--Horn heuristic. Section~\ref{sec:algorithm} gives the vectorized algorithm and its measured performance. Section~\ref{sec:checks} compares the predictions with observed prime counts --- finite-sample consistency checks --- across both the quadratic family and the classical linear (primorial-anchor) case. Section~\ref{sec:norm} derives a closed-form asymptotic for the centered class-column norm --- a quantity of the same character-sum type that controls the accuracy structure of the truncated computation --- using Mertens-type theorems with characters.
+
+\medskip\noindent\textbf{What is classical.} The dependence of QR status on the squarefree part is immediate from Legendre-symbol multiplicativity. The Bateman--Horn heuristic and the convergence of singular products via $L(1, \chi) \ne 0$ are standard. The $(a, 4a)$ symmetry observed in our offset searches follows from the class structure.
+
+\medskip\noindent\textbf{What is, to our knowledge, new.} (1) The explicit statement and use of the class structure for \emph{joint} singular series computation across tuple families, with the density-$\tfrac12$ separation statement for distinct classes. (2) A working vectorized algorithm, verified against direct computation to relative error below $10^{-13}$, whose per-class caching gives a speedup over a fair baseline that reaches ${\sim}60\times$ on beam-search batches clustering on a few squarefree classes and is single-digit for generic batches. (3) Finite-sample consistency checks of the prime-input predictions across four tuple sizes simultaneously. (4) A closed-form asymptotic expression for the centered class-column norm offset in terms of recognized analytic-NT objects (prime zeta function, $L(1, \chi_{-1})$, Mertens--Meissel constant for $\chi_{-1}$), verified to 4--5 decimals.
+
+\medskip\noindent\textbf{What we have not done.} We have not proven the Bateman--Horn conjecture or any distributional statement about primes; the comparisons of Section~\ref{sec:checks} are finite-sample consistency checks of a heuristic. The algorithm is a vectorization-and-amortization speedup, not a complexity-class improvement. The norm asymptotic of Section~\ref{sec:norm} is a heuristic derivation in the standard analytic-NT sense --- structurally derived, numerically verified, not a rigorous theorem.
+
+\medskip\noindent\textbf{Relation to a broader investigation.} The matrix $M$ supports a richer line of inquiry --- the spectral structure of its centered form, the behavior of its top singular values, and the arithmetic structure of its top spectrum --- which the author is pursuing separately. The present paper isolates the part of that investigation that is complete: the class structure, the algorithm it enables, and the column-norm asymptotic. We leave the spectral investigation to future work.
+
+\medskip\noindent\textbf{Organization.} Section~\ref{sec:matrix} defines the matrix, states and proves the class-structure proposition, and derives the prime-input local product. Section~\ref{sec:algorithm} presents the vectorized algorithm, verification, and benchmarks. Section~\ref{sec:checks} reports finite-sample consistency checks against observed prime counts. Section~\ref{sec:norm} develops the column-norm asymptotic. Section~\ref{sec:limitations} states limitations. Section~\ref{sec:open} lists open questions. Section~\ref{sec:code} documents the code.
+
+\section{The QR-Indicator Matrix and the Prime-Input Singular Series}\label{sec:matrix}
+
+\subsection{Definition}\label{subsec:definition}
+
+Let $p_1 = 2 < p_2 = 3 < \dots < p_P$ be the first $P$ primes, and let $K \ge 1$. The QR-indicator matrix is $M \in \{0, 1\}^{P \times 2K}$, indexed by primes (rows) and non-zero offsets (columns), with
+\[
+M[i, j] = 1 \iff -k_j \text{ is a non-zero QR mod } p_i \qquad (i \ge 2),
+\]
+\[
+M[1, j] = 1 \iff k_j \text{ is odd},
+\]
+the latter being the parity convention for $p = 2$, chosen so the $p=2$ row encodes the parity obstruction in the local factor. Here $k_j$ enumerates $[-K, -1] \cup [1, K]$ (skipping zero), so the column count is $2K$.
+
+\medskip\noindent\textbf{Signed squarefree part.} For $k \ne 0$, write $k = d \cdot m^2$ with $d$ squarefree and $\operatorname{sign}(d) = \operatorname{sign}(k)$; $d = \operatorname{sf}(k)$ is the signed squarefree part.
+
+\subsection{The prime-input local factor: statement and derivation}\label{subsec:localfactor}
+
+For a tuple $T = (k_1, \dots, k_t)$ of distinct offsets, define
+\[
+\mathrm{local}_p(T) = \frac{1 - \omega_p(T)/(p-1)}{(1 - 1/p)^t},
+\]
+where $\omega_p(T)$ is the number of distinct residues $r \in \{1, \dots, p-1\}$ satisfying $r^2 + k_i \equiv 0 \pmod p$ for at least one $i$, and the truncated singular series is $S_P(T) = \prod_{p \le p_P} \mathrm{local}_p(T)$.
+
+\medskip\noindent\textbf{Derivation.} Fix $T$ and a prime $p$. As $q$ ranges over primes $q > p$, the residue $q \bmod p$ is asymptotically equidistributed over the $p-1$ unit residues by the prime number theorem in arithmetic progressions. The values $q^2 + k_i$ are all coprime to $p$ precisely when $q \bmod p$ avoids every unit residue $r$ with $r^2 + k_i \equiv 0 \pmod p$ for some $i$; the number of obstructed residues is $\omega_p(T)$ by definition. Hence
+\[
+\mathbf{P}\bigl(p \nmid q^2 + k_i \text{ for all } i \,\big|\, q \text{ prime}\bigr) \;\to\; 1 - \frac{\omega_p(T)}{p-1}
+\]
+as the range of $q$ grows. If the $t$ values $q^2 + k_i$ were instead independent random integers of comparable size, the probability that none is divisible by $p$ would be $(1 - 1/p)^t$. The local factor $\mathrm{local}_p(T)$ is the ratio of the true probability to the independence-model probability --- the correction the arithmetic structure imposes at $p$. Multiplying these corrections over all primes against the independence-model baseline $\prod_i 1/\log(q^2 + k_i)$ gives the Bateman--Horn-style prediction
+\[
+\mathbf{P}\bigl(\text{all } q^2 + k_i \text{ prime} \,\big|\, q \text{ prime}\bigr) \;\approx\; S(T) \cdot \prod_i \frac{1}{\log(q^2 + k_i)},
+\]
+which is the form compared with observed counts in Section~\ref{sec:checks}.
+
+\medskip\noindent\textbf{Convention note (prime-input vs polynomial-input).} The local factor above is the \emph{prime-input} convention: the variable $q$ ranges over primes, so $\omega_p$ excludes the residue $r = 0$ and the normalization is by $p - 1$ (the number of unit residues) rather than $p$. This differs from the polynomial-input singular series of e.g.\ Cohen \cite{Cohen1998}, where the variable ranges over all integers, $\omega(p)$ counts roots in all of $\mathbf{F}_p$, and the local factor is $(1 - \omega(p)/p)/(1 - 1/p)^t$. The two conventions compute different constants for the same polynomial system; in particular, the prime-input local factor at $p = 2$ vanishes identically whenever any $k_i$ is odd ($q^2 + k_i$ is then even for every odd prime $q$), which has no analogue in the polynomial-input convention. All singular series in this paper are prime-input.
+
+\medskip\noindent\textbf{Excluded class.} We exclude offsets $k = -m^2$ --- equivalently the signed squarefree class $d = -1$ --- since $q^2 + k = (q-m)(q+m)$ is reducible and the corresponding singular product degenerates to zero rather than converging to a positive constant. Concretely: at every prime $p \nmid 2m$ both residues $\pm m$ are obstructed, so $\omega_p = 2$ and $\log \mathrm{local}_p \approx -1/p$; the sum over primes diverges and the product tends to zero. In character terms, $d = -1$ is the unique squarefree class whose associated symbol $\leg{-d}{\cdot} = \leg{1}{\cdot}$ is the principal character, so the convergence argument of \S\ref{subsec:convergence} does not apply. All statements about classes in this paper assume $d \ne -1$.
+
+\subsection{Squarefree-class structure}\label{subsec:classes}
+
+\begin{proposition}[squarefree-class structure]\label{prop:classes}
+Let $k_a, k_b$ be non-zero offsets with signed squarefree parts $d_a, d_b$.
+\begin{enumerate}
+\item[(i)] If $d_a = d_b$, then $M[p, k_a] = M[p, k_b]$ for every prime $p$ not dividing $k_a k_b$.
+\item[(ii)] If $d_a \ne d_b$, then $M[p, k_a] \ne M[p, k_b]$ on a set of primes of natural density $1/2$.
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}
+(i) Write $k_a = d m^2$, $k_b = d n^2$ with $d = d_a = d_b$. Let $p \nmid k_a k_b$; then $p \nmid d$, $p \nmid m$, $p \nmid n$. For odd $p$, multiplicativity of the Legendre symbol gives $\leg{-k_a}{p} = \leg{-d}{p}\leg{m}{p}^2 = \leg{-d}{p}$, and identically $\leg{-k_b}{p} = \leg{-d}{p}$; the indicator entries agree. For $p = 2$ the hypothesis $p \nmid k_a k_b$ forces both offsets odd, and both entries equal $1$ under the parity convention.
+
+(ii) Let $p$ be an odd prime with $p \nmid k_a k_b$. The entries differ iff exactly one of $-k_a, -k_b$ is a QR mod $p$, i.e.\ iff $\leg{-k_a}{p}\leg{-k_b}{p} = -1$, i.e.\ iff $\leg{k_a k_b}{p} = -1$. Modulo squares, $k_a k_b \equiv d_a d_b$, and since $d_a \ne d_b$ are distinct signed squarefree integers, $d_a d_b$ is not a perfect square. Hence $p \mapsto \leg{k_a k_b}{p}$ agrees, for all but the finitely many primes dividing $k_a k_b$, with a non-principal real Dirichlet character of modulus dividing $|4 d_a d_b|$. By the prime number theorem in arithmetic progressions, a non-principal real character takes each of the values $+1, -1$ on a set of primes of natural density $1/2$.
+\end{proof}
+
+Part (i) is the engine of the algorithm: per class, one indicator function over primes serves every offset in the class, away from the finitely many primes dividing the offset (which the algorithm treats exactly via the small-prime override of \S\ref{subsec:omega}). Part (ii) shows that distinct classes are separated in density: their indicators disagree on half of the primes.
+
+\subsection{Convergence of the singular product}\label{subsec:convergence}
+
+Beyond the collision threshold $p_{\mathrm{thr}}$ of \S\ref{subsec:omega} --- the maximum of $2$, $\max_i |k_i|$, and $\max_{i \ne j} |k_i - k_j|$ --- grouping offsets by class with multiplicities $m_\alpha$ gives $\omega_p(T) = \sum_\alpha m_\alpha (1 + \leg{-d_\alpha}{p})$, so that $\omega_p(T) - t = \sum_\alpha m_\alpha \leg{-d_\alpha}{p}$. Then
+\[
+\log \mathrm{local}_p(T) = -\frac{\omega_p(T) - t}{p} + O(1/p^2) = -\sum_\alpha \frac{m_\alpha \leg{-d_\alpha}{p}}{p} + O(1/p^2).
+\]
+Each map $p \mapsto \leg{-d_\alpha}{p}$ for squarefree $d_\alpha$ is a non-principal real Dirichlet character precisely because $-d_\alpha$ is not a perfect square --- the excluded class $d = -1$ of \S\ref{subsec:localfactor} is the unique squarefree class violating this --- and $\sum_p \chi(p)/p$ converges for every non-principal character by Mertens' theorem with characters, equivalently by the non-vanishing $L(1, \chi) \ne 0$. The singular product therefore converges (conditionally, in the natural ordering of primes), and the truncation error of $S_P(T)$ is controlled by character-sum tails $\sum_{p > p_P} \chi(p)/p$. This is the accuracy structure underlying the truncated computations of Section~\ref{sec:algorithm} and the comparisons of Section~\ref{sec:checks}.
+
+\subsection{An explicit truncation bound}\label{subsec:trunc}
+
+Fix an admissible tuple $T = (k_1, \dots, k_t)$ with squarefree classes $d_1, \dots, d_s$ of multiplicities $m_\alpha$, and let $P$ be large enough that $p_P > p_{\mathrm{thr}}(T)$, so that every prime past the truncation is generic in the sense of \S\ref{subsec:omega} and the exceptional small primes lie inside both $S$ and $S_P$. Summing the expansion of \S\ref{subsec:convergence} over $p > p_P$ gives the error identity
+\[
+\log S(T) - \log S_P(T) = -\sum_\alpha m_\alpha\, R_{d_\alpha}(P) + E_2(P), \qquad R_d(P) := \sum_{p > p_P} \frac{\leg{-d}{p}}{p},
+\]
+where the remainder $E_2(P) = \sum_{p > p_P}\bigl[\log\mathrm{local}_p(T) + \tfrac1p \sum_\alpha m_\alpha \leg{-d_\alpha}{p}\bigr]$ is absolutely convergent and satisfies $|E_2(P)| \ll_t \sum_{p > p_P} p^{-2} \ll t^2/(P \log^2 P)$, since $\omega_p(T) \le 2t$. The error is therefore carried by the character-sum tails $R_d(P)$, with $\chi_{-d} = \leg{-d}{\cdot}$ a non-principal real character for $d \ne -1$.
+
+\begin{proposition}\label{prop:tail}
+Let $d \ne -1$ be squarefree, so that $\chi_{-d} = \leg{-d}{\cdot}$ is a non-principal real character of conductor $D \mid 4|d|$.
+\begin{enumerate}
+\item[(i)] \emph{(Unconditional.)} There is $c = c(d) > 0$ with $|R_d(P)| \ll_d \exp\bigl(-c\sqrt{\log P}\bigr)$.
+\item[(ii)] \emph{(Under GRH for $L(s, \chi_{-d})$.)} $|R_d(P)| \ll (\log(DP))^2/\sqrt{P} = P^{-1/2 + o(1)}$, uniformly in the conductor up to the displayed logarithm.
+\end{enumerate}
+Consequently, for any admissible $T$ with $p_P > p_{\mathrm{thr}}(T)$,
+\[
+\bigl|\log S(T) - \log S_P(T)\bigr| \le t\, \max_\alpha |R_{d_\alpha}(P)| + O_t\bigl(1/(P \log^2 P)\bigr),
+\]
+and, since $S(T)$ is bounded away from $0$, the same bounds hold for the relative error $|S(T) - S_P(T)|/S_P(T)$.
+\end{proposition}
+
+\begin{proof}
+Write $\theta(x, \chi) = \sum_{p \le x} \chi(p) \log p$. Partial summation gives
+\[
+R_d(P) = -\frac{\theta(p_P, \chi_{-d})}{p_P \log p_P} + \int_{p_P}^\infty \theta(t, \chi_{-d})\, \frac{\log t + 1}{t^2 \log^2 t}\, dt,
+\]
+the boundary contribution at $\infty$ vanishing because $\theta(t, \chi) = o(t)$. For (i), the Siegel--Walfisz theorem \cite{Davenport2000} gives $\theta(t, \chi) \ll_\chi t \exp(-c\sqrt{\log t})$ for fixed non-principal $\chi$; both terms are then $\ll \exp(-c'\sqrt{\log p_P})$ (substitute $u = \log t$, $w = \sqrt{u}$ in the integral), and $\log p_P \sim \log P$. The constant is ineffective, through Siegel's theorem. For (ii), GRH gives $\theta(t, \chi) \ll \sqrt{t}\,(\log(Dt))^2$ \cite{IwaniecKowalski2004}; the boundary term is $\ll (\log(Dp_P))^2/\sqrt{p_P}$ and the integral is $\ll (\log(Dp_P))^2 \int_{p_P}^\infty t^{-3/2}\, dt \ll (\log(Dp_P))^2/\sqrt{p_P}$. Since $p_P \asymp P \log P$, the stated bound follows. The final display combines these with the error identity and the bound on $E_2$; boundedness of $S(T)$ from below transfers the estimate from $\log S$ to $S$.
+\end{proof}
+
+\medskip\noindent\textbf{Realized size.} The bound is far from tight for the tuples of \S\ref{subsec:tuples}. At the truncation depth $P_{\mathrm{count}} = 10^4$ used there, direct evaluation of the tails gives a relative truncation error of $S_P$ below $0.1\%$ for each of the pair, triple, quadruple, and quintuple (signed deficits $|\sum_\alpha m_\alpha R_{d_\alpha}(10^4)|$ of $6 \times 10^{-5}$, $1 \times 10^{-5}$, $4 \times 10^{-4}$, $6 \times 10^{-4}$ respectively), against the upper bound $t \max_\alpha |R_{d_\alpha}| \le 3 \times 10^{-3}$. This is a distinct and larger quantity from the $10^{-13}$ agreement of \S\ref{subsec:verification}, which measures \texttt{float64} round-off between two evaluations of the \emph{same} $S_P$; here $S_P$ is compared with the limit $S_\infty$. It is in turn well below the Poisson sampling spread of the consistency checks of Section~\ref{sec:checks} (tens of percent at the $10^2$--$10^3$ counted primes there), consistent with their finite-sample framing. A direct check across the classes of \S\ref{subsec:tuples} confirms the $P^{-1/2 + o(1)}$ decay of $|R_d(P)|$ over $P \in [10^3, 10^5]$; the excluded class $d = -1$, whose symbol $\leg{1}{\cdot}$ is principal, shows no decay (its tails track $\sum_{p > p_P} 1/p$), exhibiting that non-principality is precisely the hypothesis in force.
+
+\section{Vectorized Algorithm for Joint Singular Series}\label{sec:algorithm}
+
+\noindent\textbf{Relation to prior computational work.} Cohen \cite{Cohen1998} computes Hardy--Littlewood constants of individual polynomials to essentially arbitrary precision (hundreds of digits) by M\"obius-inverting the prime sums into rapidly convergent combinations of Dirichlet $L$-values; for moderate discriminants the method is very fast per polynomial, and Cohen notes that it scales as $O(|D|^{1/2+\varepsilon})$ per $L$-evaluation, becoming demanding only for discriminants of order $10^{13}$ and beyond. Three differences separate that setting from ours. First, the computed object differs: Cohen's constants are polynomial-input (integer arguments), whereas we compute the prime-input singular series of \S\ref{subsec:localfactor} --- different constants for the same polynomial system. Second, the workload differs: Cohen's method evaluates one polynomial at a time, with no amortization across a family, whereas our algorithm shares the per-class indicator data across every tuple in a batch, so the marginal cost of an additional tuple is small. Third, the precision regimes differ: Cohen's method reaches hundreds of digits per constant, while ours delivers moderate precision (set by the truncation depth $P_{\mathrm{count}}$ and the character-sum tails of \S\ref{subsec:convergence}) across many tuples at once. The two approaches do not compete --- they answer different computational questions.
+
+\subsection{The squarefree-class indicators}\label{subsec:indicators}
+
+For each squarefree integer $d$, define the indicator function over primes:
+\[
+\mathbf{1}_d(p) = 1 \text{ if } -d \text{ is a non-zero QR mod } p, \text{ else } 0.
+\]
+By Proposition~\ref{prop:classes}(i), $\mathbf{1}_{\operatorname{sf}(k)}(p)$ determines $M[p, k]$ at every prime $p \nmid k$. The Legendre symbol gives the value directly: $\mathbf{1}_d(p) = (1 + \leg{-d}{p})/2$ for $p \nmid d$. (We reserve $\chi$ for Dirichlet characters; in particular $\chi_{-d}$ denotes the Kronecker symbol in Sections \ref{subsec:convergence} and \ref{sec:norm}.)
+
+\subsection{$\omega_p$ in terms of squarefree classes}\label{subsec:omega}
+
+Group the offsets in tuple $T$ by squarefree part: classes $d_1, \dots, d_s$ with multiplicities $m_\alpha = \#\{i : \operatorname{sf}(k_i) = d_\alpha\}$. Then for a prime $p$ that does not divide any $k_i$ and produces no collisions among the residues $-k_i \bmod p$,
+\[
+\omega_p(T) = 2 \sum_\alpha m_\alpha \mathbf{1}_{d_\alpha}(p) \qquad \text{(generic case)}.
+\]
+Each active class $d_\alpha$ (with $\mathbf{1}_{d_\alpha}(p) = 1$) contributes $2$ obstructed residues per offset in that class --- both square roots of $-k_i$ mod $p$.
+
+\medskip\noindent\textbf{Collision corrections.} Two effects break the generic formula: (1) zero-targets when $p \mid k_i$, possible only for $p \le \max|k_i|$; (2) residue collisions when two offsets produce the same residue, possible only for $p \le \max|k_i - k_j|$. In addition, $p = 2$ is always treated exactly: it has a single unit residue, so the two-root count of the generic formula cannot apply, and the parity convention of \S\ref{subsec:definition} governs. All exceptional effects are bounded: the threshold $p_{\mathrm{thr}} = \max(2,\, \max|k_i|,\, \max|k_i - k_j|)$ determines a fixed prefix of primes that need exact treatment. For any prime $p > p_{\mathrm{thr}}$, the generic formula is exact.
+
+\subsection{The algorithm}\label{subsec:algorithm}
+
+Input: tuple $T = (k_1, \dots, k_t)$, prime count $P_{\mathrm{count}}$. Output: prime-input singular series $S(T)$ truncated to the first $P_{\mathrm{count}}$ primes.
+
+\begin{enumerate}
+\item Decompose $T$ into squarefree classes: build $\{d_\alpha : m_\alpha\}$ for $\alpha = 1, \dots, s$.
+\item Build the indicator matrix $X \in \{0,1\}^{s \times P_{\mathrm{count}}}$: $X[\alpha, i] = \mathbf{1}_{d_\alpha}(p_i)$.
+\item Compute $\omega$ generically as a matrix-vector product: $\omega = 2\, m\, X$, vectorized via NumPy.
+\item Compute the threshold $p_{\mathrm{thr}}$; override $\omega[i]$ with exact Tonelli--Shanks values for the $n_{\mathrm{thr}}$ primes $\le p_{\mathrm{thr}}$.
+\item Vectorized log-product: $\log S = \sum_i \log\bigl((1 - \omega_i/(p_i-1))/(1 - 1/p_i)^t\bigr)$.
+\end{enumerate}
+
+\subsection{Caching for batch workloads}\label{subsec:caching}
+
+The indicator-matrix construction is the dominant cost on a single call. In typical use cases --- beam search over offsets, or evaluating $S$ for many tuples drawn from a small set of squarefree classes --- the indicator matrix can be cached and reused. We provide a \texttt{ChiCache} class that lazily computes $\mathbf{1}_d$ per class on first access and stores it for all subsequent tuple evaluations. After warm-up, each tuple evaluation costs $O(s \cdot P + n_{\mathrm{thr}} \cdot \mathrm{cost}_{\mathrm{Tonelli}})$, where $s$ is the tuple's number of squarefree classes (typically $s \le t$).
+
+\subsection{Verification}\label{subsec:verification}
+
+We compute $S$ two ways for a battery of test tuples and check agreement. Direct: classical per-prime product, with explicit Tonelli--Shanks for QR roots. Vectorized: the algorithm of \S\ref{subsec:algorithm} with caching. Test cases include singletons, the $(a, 4a)$ pair sharing one squarefree class, the top quadruple and quintuple from the beam search of \S\ref{subsec:tuples}, and random tuples. All test cases match to relative error below $10^{-13}$. Exact bit equality is not expected: the two paths accumulate the log-sum in different orders, so the results legitimately differ in the final units of the float64 mantissa; the observed relative errors ($10^{-15}$ to $2 \times 10^{-14}$ across the battery) are at this rounding level, confirming that the two computations implement the same mathematical quantity.
+
+\subsection{Empirical speedup}\label{subsec:speedup}
+
+We compare three computations of the identical prime-input singular series; all three agree on $S$ to relative error below $10^{-13}$ (\S\ref{subsec:verification}) and differ only in cost. The \emph{direct} reference iterates primes and computes $\omega_p$ by Tonelli--Shanks root extraction for every offset whose target is a quadratic residue. The \emph{fair direct} baseline uses the same per-prime loop but obtains the generic $\omega_p = 2 \sum_\alpha m_\alpha \mathbf{1}_{d_\alpha}(p)$ from the Legendre bit alone --- no root extraction --- with exact Tonelli treatment only for the primes below $p_{\mathrm{thr}}$. The \emph{cached} method (\S\ref{subsec:caching}) computes each class indicator once and reuses it across the batch.
+
+The honest comparison is cached against fair direct. Extracting the obstructed residues by Tonelli--Shanks, as the naive reference does, is work the singular series does not require above $p_{\mathrm{thr}}$: a reference that performs it runs about $2.5\times$ slower than the Legendre-only baseline, so we do not count its elimination as part of the speedup.
+
+On a beam-search workload --- 500 quadruples drawn from the magic offsets of \S\ref{subsec:tuples}, which collapse to 9 squarefree classes --- the cached method's speedup over the fair baseline is:
+
+\begin{center}
+\begin{tabular}{rrr}
+\hline
+$P_{\mathrm{count}}$ & fair direct \ /\ cached (build${+}$query) & speedup \\
+\hline
+100{,}000     & 153 s \ /\ 5.0 s   & $30\times$ \\
+200{,}000     & 316 s \ /\ 7.1 s   & $45\times$ \\
+1{,}000{,}000 & 1755 s \ /\ 27.6 s & $64\times$ \\
+\hline
+\end{tabular}
+\end{center}
+
+\medskip\noindent\textbf{Workload dependence.} The speedup is governed by class reuse: the cache builds one indicator per distinct class and amortizes it over every offset in the batch sharing that class, so the gain tracks the ratio $(\text{batch} \cdot t)/C$ of offset-slots to distinct classes $C$. The workload above has $C = 9$ and ratio $\approx 222$. A generic batch of 500 admissible quadruples spanning $C = 287$ classes (ratio $\approx 7$) gives a measured $4.3\times$ at $P_{\mathrm{count}} = 10^5$, against $30\times$ for the clustered workload at the same $P_{\mathrm{count}}$; at small batch with many classes the cache build is not amortized and the cached method offers no advantage. The large speedups are thus a property of the method \emph{together with} the clustering of high-$S$ tuples on a few classes (\S\ref{subsec:tuples}), not of the method alone.
+
+\medskip\noindent\textbf{Environment.} All timings in this section were obtained on a single machine: a workstation with an AMD Ryzen 9 5950X (16 cores / 32 threads) and 256 GiB RAM, Ubuntu 24.04, CPython 3.12.3 with NumPy 2.4.4 and gmpy2, single-process execution. Peak resident memory for the vectorized $P_{\mathrm{count}} = 10^6$ batch evaluation (cache build plus 500 cached queries) was 131 MiB (measured maximum resident set size, 134{,}504 kB); the dominant allocation is the class-indicator cache --- one length-$P_{\mathrm{count}}$ row per distinct squarefree class, 9 classes for this workload ($9 \times 10^6$ entries, $\approx 72$ MB at 8 bytes per entry, consistent with the measured total).
+
+\medskip\noindent\textbf{Honest assessment.} This is a vectorization-and-amortization speedup, not a complexity-class improvement; all methods are $O(P \cdot t)$ per tuple. The cached method wins by computing each squarefree-class indicator once and reusing it across a batch; the advantage is large only when many tuples share few classes, as in converged beam search, and degrades to nothing for batches with little class overlap. The Legendre indicators themselves are computed by a per-prime loop in both the cached and direct paths (no vectorized modular exponentiation is available); NumPy contributes only the cheap $\omega = 2\,m X$ product and the log-sum.
+
+\section{Finite-Sample Consistency Checks}\label{sec:checks}
+
+As finite-sample consistency checks, the predictions computed by the algorithm are compared with observed counts. The checks cover the classical linear case (primorial anchors), singletons of the quadratic family, and joint tuples of the quadratic family across four tuple sizes.
+
+\subsection{Primorial anchors (linear case)}\label{subsec:primorial}
+
+Hardy--Littlewood \cite{HardyLittlewood1923} predicts the boost factor $C(P_n)$ for a primorial offset: among primes $q > p_n$, the fraction with $q + P_n$ also prime is asymptotically $C(P_n)/\log(q + P_n)$, where $C(P_n) = 2 C_2 \prod_{2 < p \le p_n} (p-1)/(p-2)$ grows like $\log p_n$ by Mertens. (This linear two-prime problem uses the classical singular series; the prime-input convention of \S\ref{subsec:localfactor} applies to the quadratic family of \S\ref{subsec:singletons}--\ref{subsec:tuples}.) We tested primorials $P_3$ through $P_{16}$, sampling 501 primes $q > p_n$ for each. Observed/predicted ratios lie in $[0.96, 1.11]$ for 12 of the 14 primorials. The two exceptions are deficits at $n = 10$ (ratio $0.87$; observed 121 vs 139 expected, a $1.5\sigma$ Poisson fluctuation) and $n = 13$ (ratio $0.76$; observed 78 vs 103 expected, $2.5\sigma$). Across 14 independent trials, at least one deviation of $\ge 2.5\sigma$ is expected with probability $\approx 18\%$; both deficits are consistent with chance.
+
+\subsection{The $q^2 + k$ family (singletons)}\label{subsec:singletons}
+
+For a single offset $k$, the prime-input singular series $S(k)$ predicts what fraction of primes $q$ produce prime $q^2 + k$. We compared across 8 offsets in $[-1000, +1000]$ with 496 primes each: observed/predicted ratios lie in $[0.95, 1.03]$.
+
+\subsection{Tuples}\label{subsec:tuples}
+
+Beam search over tuples in offsets $[-10000, +10000]$ using the joint singular series as score. For the top tuple of each size, we compare the prime-input prediction with observation: $S$ is computed at $P_{\mathrm{count}} = 10^4$; the observed rate counts primes $q$ among the first 2000 primes for which $q^2 + k_i$ is prime for all $i$; the predicted rate is $(1/N) \sum_q S \prod_i 1/\log(q^2 + k_i)$, the sum running over the $q$ in the sample with $q^2 + k_i > 1$ for all $i$. Since the offsets are negative, the smallest primes $q \le \sqrt{\max_i |k_i|}$ --- at most the first 25 primes for these tuples --- have some $q^2 + k_i \le 1$; such $q$ contribute zero to both the observed count and the predicted sum and are retained in the denominator $N = 2000$.
+
+\begin{center}
+\footnotesize\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llrrrr}
+\hline
+Tuple type & Top tuple & $S$ ($P_{\mathrm{count}} = 10^4$) & Observed & Predicted & Obs/Pred \\
+\hline
+Pair & $(-398, +462)$ & 53.27 & $383/2000 = 19.15\%$ & $19.20\%$ & 0.997 \\
+Triple & $(-9588, -6888, -1722)$ & 439.89 & $170/2000 = 8.50\%$ & $9.48\%$ & 0.897 \\
+Quadruple & $(-9588, -6888, -1722, -398)$ & 3214.49 & $87/2000 = 4.35\%$ & $4.44\%$ & 0.979 \\
+Quintuple & $(-2910, -1722, -1592, -1482, -398)$ & 20068.16 & $43/2000 = 2.15\%$ & $2.08\%$ & 1.035 \\
+\hline
+\end{tabular}
+\end{center}
+
+All four observed/predicted ratios lie within $10\%$ of unity; the largest deviation (triple, $0.897$) corresponds to a $1.5\sigma$ Poisson fluctuation at the observed count of 170. The agreement holds simultaneously across four tuple sizes spanning three orders of magnitude in $S$.
+
+The recurring offsets $\{-1722, -6888, -1592, -398, \dots\}$ share specific squarefree parts that maximize the local-factor contributions --- a direct manifestation of the class structure of Proposition~\ref{prop:classes}.
+
+\medskip\noindent\textbf{Admissibility.} A tuple with vanishing or degenerate singular series --- e.g.\ any tuple containing an odd offset (by the $p = 2$ remark of \S\ref{subsec:localfactor}), or an offset $k = -m^2$ of the excluded class $d = -1$ (\S\ref{subsec:localfactor}) --- is inadmissible for the prime-input problem; the beam search operates within the admissible family. This is the prime-input analogue of the classical admissibility condition for prime $k$-tuples.
+
+\section{The Centered Class-Column Norm: A Closed-Form Asymptotic}\label{sec:norm}
+
+The accuracy structure of the truncated computation is governed by character sums over primes (\S\ref{subsec:convergence}). The most basic quantity of this kind attached to the matrix $M$ is the squared norm of a centered class column --- the column for class $d$ after subtracting the matrix's row means. This section derives a closed-form asymptotic for it. The derivation is heuristic in the standard analytic-NT sense: a structural argument verified numerically to high precision, not a rigorous theorem.
+
+\subsection{Mathematical setup}\label{subsec:setup}
+
+For squarefree $d > 0$ and odd prime $p \nmid d$, the column entry of $M$ for the canonical class representative $k = d$ satisfies
+\[
+m_d[i] = \frac{1 + \chi_{-d}(p_i)}{2},
+\]
+where $\chi_{-d}$ is the Kronecker symbol associated with $-d$. Equivalently $m_d[i] - \tfrac12 = \chi_{-d}(p_i)/2$: the deviation of $m_d$ from $\tfrac12$ is the Legendre symbol divided by 2.
+
+The row mean $r[i]$ over offsets in $[-K, K] \setminus \{0\}$ approaches
+\[
+r[i] \to \frac12 - \frac{1}{2 p_i} \qquad (\text{for odd } p_i, \text{ as } K \to \infty)
+\]
+with $O(1/K)$ finite-range corrections, since exactly $(p-1)/2$ of the $p$ residues are non-zero QRs and the offsets equidistribute over residues mod $p$ as $K \to \infty$. The centered class column is $c_d = m_d - r$.
+
+\subsection{Structural decomposition of $\|c_d\|^2$}\label{subsec:decomposition}
+
+Expanding the squared norm of $c_d$:
+\[
+\|c_d\|^2 = \sum_i (m_d[i] - r[i])^2 = \sum_i (m_d - \tfrac12)^2 + \sum_i (r - \tfrac12)^2 - 2 \sum_i (m_d - \tfrac12)(r - \tfrac12).
+\]
+
+\medskip\noindent\textbf{First term (diagonal):} The entries $m_d[i] \in \{0, 1\}$ deviate from $\tfrac12$ by exactly $\pm\tfrac12$, so every prime contributes exactly $\tfrac14$ regardless of the class: the diagonal term is exactly $P/4$.
+
+\medskip\noindent\textbf{Second term (row-mean square):} Using $r[i] - \tfrac12 \to -1/(2 p_i)$ for large $K$,
+\[
+\sum_{p \text{ odd}} (r - \tfrac12)^2 \to \sum_{p \text{ odd},\, p \le p_P} \frac{1}{4 p^2} = \frac14 \Bigl( \mathcal{P}(2) - \frac14 \Bigr),
+\]
+where $\mathcal{P}(2) \approx 0.4522$ is the prime zeta function at $2$, and we subtract the $p = 2$ contribution. Asymptotic value: $(\mathcal{P}(2) - \tfrac14)/4 \approx 0.05057$.
+
+\medskip\noindent\textbf{Third term (cross term):} We now specialize to $d = 1$, the class of square offsets, for which $m_1[i] - \tfrac12 = \chi_{-1}(p_i)/2$ at every odd prime (no odd prime divides $d = 1$, so no exceptional primes arise). Using the asymptotic forms,
+\[
+-2 \sum_i (m_d - \tfrac12)(r - \tfrac12) = \frac12 \sum_{p \text{ odd}} \frac{\chi_{-1}(p)}{p}.
+\]
+By Mertens' theorem with characters --- a partial-summation consequence of the non-vanishing $L(1, \chi) \ne 0$; see, e.g., \cite{Tenenbaum2015, Davenport2000}:
+\[
+\sum_{p \le x} \frac{\chi_{-1}(p)}{p} = \log L(1, \chi_{-1}) + B_{\chi_{-1}} + o(1),
+\]
+where $L(1, \chi_{-1}) = \pi/4$ by Dirichlet's class number formula, and $B_{\chi_{-1}}$ is the Mertens--Meissel constant associated with the character $\chi_{-1}$. Numerical evaluation across the first $10^6$ primes gives $B_{\chi_{-1}} \approx -0.0934$. The cross-term asymptotic limit is $\tfrac12 [\log(\pi/4) + B_{\chi_{-1}}] \approx -0.1675$.
+
+\subsection{Closed-form asymptotic offset}\label{subsec:closedform}
+
+Combining the three terms, the asymptotic limit of $\|c_1\|^2 - P/4$ has the closed-form expression
+\[
+\|c_1\|^2 - \frac{P}{4} \;\to\; \frac{\mathcal{P}(2) - \tfrac14}{4} + \frac12 \log L(1, \chi_{-1}) + \frac12 B_{\chi_{-1}} \;\approx\; 0.05057 - 0.12078 - 0.04668 = -0.11690,
+\]
+expressed entirely in terms of recognized analytic-NT objects: the prime zeta function at $2$, the Dirichlet $L$-value $L(1, \chi_{-1}) = \pi/4$, and the Mertens--Meissel constant for the character $\chi_{-1}$.
+
+\medskip\noindent\textbf{Extension to general $d$ (verified).} For squarefree $d \notin \{1, -1\}$, the same three-term decomposition applies with two modifications. First, the cross term involves $\chi_{-d}$ in place of $\chi_{-1}$: its character-sum part has asymptotic limit $\tfrac12 [\log L(1, \chi_{-d}) + B_{\chi_{-d}}]$, where $\chi_{-d}$ is the Kronecker symbol $\leg{-d}{\cdot}$ --- non-principal precisely because $-d$ is not a perfect square, the excluded class $d = -1$ being the unique failure (\S\ref{subsec:localfactor}). Second, at the finitely many odd primes $p \mid d$ the column entry is $m_d[p] = 0$ rather than character-valued ($-d \equiv 0$ is not a non-zero QR), which replaces those primes' character terms by an explicit finite correction $-\tfrac12 \sum_{p \mid d,\, p \text{ odd}} 1/p$ in the cross term. The diagonal term remains exactly $P/4$ and the row-mean term is a property of the rows alone; both are class-independent. We verify this across a representative set of classes (\S\ref{subsec:normverification}): prime $d$, composite $d$ with one and two odd prime factors, both signs of $d$, and the even-only class $d = 2$ for which the odd-prime correction is vacuous but the character $\chi_{-2}$ differs. Residuals match the $d = 1$ level at the same $K/P$, confirming both the character substitution and the $-\tfrac12 \sum_{p \mid d,\, p \text{ odd}} 1/p$ correction.
+
+\subsection{Empirical verification}\label{subsec:normverification}
+
+The analytical prediction is compared against direct measurement across measurements spanning $P = 200$ to $50000$. For each $P$, the empirical offset $\|c_1\|^2 - P/4$ is read from the streaming computation at the largest available $K/P$ cell (listed), and the predicted offset is computed by summing the three terms over the actual first $P$ odd primes.
+
+\begin{center}
+\begin{tabular}{rrrrr}
+\hline
+$P$ & $K/P$ & empirical offset & predicted offset & residual \\
+\hline
+200 & 8000 & $-0.11425$ & $-0.11425$ & $+0.00000$ \\
+500 & 8000 & $-0.11610$ & $-0.11606$ & $-0.00004$ \\
+1000 & 8000 & $-0.11625$ & $-0.11626$ & $+0.00001$ \\
+3000 & 8000 & $-0.11642$ & $-0.11644$ & $+0.00002$ \\
+10000 & 4000 & $-0.11684$ & $-0.11679$ & $-0.00005$ \\
+30000 & 1000 & $-0.11676$ & $-0.11691$ & $+0.00015$ \\
+50000 & 500 & $-0.11736$ & $-0.11685$ & $-0.00051$ \\
+\hline
+\end{tabular}
+\end{center}
+
+Match to 4--5 decimals at the fully-converged slices ($K/P = 8000$, residuals at the $10^{-5}$ level), with residuals growing systematically as the available $K/P$ shrinks (bottom rows) --- exactly as the finite-$K$ analysis below predicts. The structural decomposition fully accounts for the empirical offset; no missing terms are required.
+
+\medskip\noindent\textbf{Finite-$K$ confirmation.} The closed-form expression of \S\ref{subsec:closedform} is the $K \to \infty$ asymptotic limit. The derivation predicts that a measured cell approaches this limit only once $K$ is large relative to $P$. This is directly confirmed by the $P = 50000$ slice across three $K/P$ cells: at $K/P = 100$ the empirical offset is $-0.1234$, a residual of $-0.0066$ against the asymptotic prediction; at $K/P = 200$ ($K = 10^7$) the residual collapses thirteen-fold to $+0.0005$; and at $K/P = 500$ ($K = 2.5 \times 10^7$) it is $-0.0005$. The residual magnitude at $K/P \in \{200, 500\}$ remains an order of magnitude above the $\approx 10^{-5}$ residuals of the fully-converged slices ($K/P = 8000$ rows of the table above), consistent with partial convergence at these $K/P$ values; the same gradient is visible across the bottom rows of the table. The structural framework therefore not only predicts the asymptotic value but correctly anticipates the finite-$K$ approach to it. The finite-$K$ deviation of the row mean $r[i]$ from its limit is, up to the $1/(2K)$ normalization, the incomplete character sum $\sum_{0 < |k| \le K} \leg{k}{p_i}$, of size $O(\sqrt{p_i}\, \log p_i)$ by P\'olya--Vinogradov (and sharper, for $p_i$ up to a fixed power of $K$, by Burgess); accumulated over the first $P$ primes this is the mechanism behind the residual gradient just described.
+
+\medskip\noindent\textbf{General classes.} The same comparison across squarefree classes at fixed $P = 1000$, $K/P = 8000$, with the empirical offset from exact finite-$K$ row means and the predicted offset summed over the actual first $P$ odd primes as above. The $-\tfrac12 \sum_{p \mid d,\, p \text{ odd}} 1/p$ correction is exercised by every class with odd prime factors; the $K/P$-convergence behaviour matches the $d = 1$ case.
+
+\begin{center}
+\begin{tabular}{rrrr}
+\hline
+$d$ & empirical offset & predicted offset & residual \\
+\hline
+$1$  & $-0.11625$ & $-0.11626$ & $+0.00000$ \\
+$2$  & $+0.04622$ & $+0.04624$ & $-0.00002$ \\
+$3$  & $-0.18699$ & $-0.18699$ & $+0.00000$ \\
+$5$  & $+0.07166$ & $+0.07166$ & $+0.00000$ \\
+$6$  & $-0.01556$ & $-0.01557$ & $+0.00001$ \\
+$7$  & $-0.32021$ & $-0.32024$ & $+0.00002$ \\
+$10$ & $-0.08827$ & $-0.08824$ & $-0.00003$ \\
+$15$ & $-0.33265$ & $-0.33263$ & $-0.00002$ \\
+$21$ & $-0.04822$ & $-0.04827$ & $+0.00004$ \\
+$-2$ & $-0.23009$ & $-0.23006$ & $-0.00002$ \\
+$-3$ & $-0.27371$ & $-0.27372$ & $+0.00000$ \\
+$-7$ & $-0.05038$ & $-0.05041$ & $+0.00003$ \\
+\hline
+\end{tabular}
+\end{center}
+
+\noindent Residuals sit at the $10^{-5}$ finite-$K$ level across prime, composite (one and two odd prime factors), and signed classes --- the same level as the $d = 1$ slices of the first table. The decomposition of \S\ref{subsec:closedform} therefore accounts for the centered class-column norm of every class tested, not only $d = 1$.
+
+\section{Limitations}\label{sec:limitations}
+
+We document explicitly what we did not achieve, and where the work's scope is narrower than it might appear.
+
+\subsection{No faster sieve}
+Listing all primes up to $N$ requires $\Omega(N/\log N)$ output. The sieve of Eratosthenes achieves $O(N \log\log N)$. No reorganization of the integer line escapes this.
+
+\subsection{Vectorization, not asymptotic improvement}
+The vectorized algorithm of Section~\ref{sec:algorithm} achieves, over a fair baseline, a per-class caching speedup of ${\sim}60\times$ on beam-search batches clustering on a few squarefree classes (single-digit for generic batches; \S\ref{subsec:speedup}) --- but this is a vectorization-and-amortization speedup, not a complexity-class improvement. Both direct and vectorized methods are $O(P \cdot t)$ in the prime count and tuple size.
+
+\subsection{Heuristic status of the norm asymptotic}
+The closed-form for the $\|c_1\|^2$ offset in Section~\ref{sec:norm} is a heuristic derivation from Mertens-with-character machinery, verified numerically to 4--5 decimals at fully-converged cells; it is not a rigorous theorem. The interchange of the $K \to \infty$ limit with the sum over primes, and the equidistribution input for the row means, are used without rigorous error control.
+
+\subsection{No additional distributional claim}
+Per-offset fertility tests for primorial anchors found nothing beyond the H--L baseline. Witness arithmetic-progression structure in the tuple search matches the prime-input prediction; no Green--Tao-type excess is detectable at our scales.
+
+\subsection{Consistency checks are finite-sample}
+The comparisons of Section~\ref{sec:checks} are consistency checks over finite samples ($\approx$500--2000 primes per case). They support the heuristic at the scales tested; they do not constitute evidence about asymptotic behavior beyond those scales.
+
+\section{Open Questions and Future Work}\label{sec:open}
+
+\medskip\noindent\textbf{Closed-form $\|c_d\|^2$ for general squarefree $d$.} Section~\ref{sec:norm} derives the closed-form asymptotic offset for the class $d = 1$ of square offsets and verifies it across a representative battery of further classes (\S\ref{subsec:normverification}). The extension to general squarefree $d \ne -1$ (\S\ref{subsec:closedform}) replaces $\chi_{-1}$ by the Kronecker symbol $\chi_{-d}$ --- with $L(1, \chi_{-d})$ and the Mertens--Meissel constant $B_{\chi_{-d}}$ in the cross term --- and adds the finite correction $-\tfrac12 \sum_{p \mid d,\, p \text{ odd}} 1/p$ from the primes dividing $d$. A systematic sweep over many conductors, and a rigorous treatment of the constants $B_{\chi_{-d}}$, remain.
+
+\medskip\noindent\textbf{Spectral structure of $M$.} The row-centered form of $M$ (each row shifted by its mean) supports a spectral investigation --- the distribution of its singular values and the structure of the top singular value per class. The author is pursuing this separately; preliminary findings indicate rich structure in the top spectrum whose asymptotics are not yet resolved. This is the subject of follow-up work.
+
+\medskip\noindent\textbf{Higher polynomial families and tensor formulation.} The construction of $M$ generalizes immediately to $q^d + k$ for $d > 2$: cubic residues for $d = 3$, biquadratic for $d = 4$. A mixed-degree system (e.g.\ simultaneously $q^2 + k_1$ and $q^3 + k_2$) produces a 3-dimensional binary tensor $T \in \{0,1\}^{P \times K \times K}$. Whether the class structure of Proposition~\ref{prop:classes} has a useful analogue in the tensor case is a clean question for the next investigation.
+
+\medskip\noindent\textbf{Application: systematic high-$S$ tuple searches.} The algorithmic speedup of Section~\ref{sec:algorithm} makes beam search over offset windows of size $10^6$ practical on commodity hardware. Concrete deliverable: tabulations of maximal-$S$ tuples for the prime-input $q^2 + k$ family at scales not previously practical, analogous to the admissible-tuple diameter tables of Engelsma \cite{Engelsma} for the classical linear case.
+
+\medskip\noindent\textbf{Effective truncation constants.} The truncation error is bounded in \S\ref{subsec:trunc} (Proposition~\ref{prop:tail}): unconditionally $|\log S(T) - \log S_P(T)| \ll_T \exp(-c\sqrt{\log P})$, and under GRH $\ll_T P^{-1/2 + o(1)}$, the rate being governed by the zero-free region of the Dirichlet $L$-functions $L(s, \chi_{-d_\alpha})$ rather than by character-sum cancellation over consecutive integers. Two refinements remain: an \emph{effective} constant in the unconditional bound (the present one is ineffective, through Siegel's theorem), and a fully uniform treatment of the dependence on the conductors of $T$.
+
+\section{Code and Reproducibility}\label{sec:code}
+
+\medskip\noindent\textbf{Repository.} All scripts, the verification battery, and the measurement data are publicly available at \texttt{https://github.com/djuk8/qr-indicator-matrix}.
+
+\medskip\noindent\textbf{Environment.} CPython 3.12.3, NumPy 2.4.4, gmpy2 (big-integer primality checks of Section~\ref{sec:checks}); Ubuntu 24.04 on a workstation with an AMD Ryzen 9 5950X (16 cores / 32 threads) and 256 GiB RAM. PARI/GP 2.15.4 was used for independent cross-checks of individual Euler products during development but is not required to reproduce the results.
+
+The scripts:
+\begin{itemize}
+\item \texttt{spectral\_joint\_S.py} --- the vectorized algorithm of Section~\ref{sec:algorithm}, with verification battery and scaling benchmark built in. Includes \texttt{ChiCache} and the three entry points \texttt{joint\_S\_direct} (reference), \texttt{joint\_S\_spectral} (single call), \texttt{joint\_S\_cached} (cached).
+\item \texttt{spectral\_gram\_streaming.py} --- memory-efficient streaming computation of the centered column norms used in Section~\ref{sec:norm}. Computes the required quantities chunk-by-chunk, never materializing $M$. Verified against direct computation at the float64 rounding level.
+\item \texttt{verify\_norm\_sq\_baseline.py} --- verifies $\|c_1\|^2 \approx P/4$ empirically.
+\item \texttt{predict\_norm\_sq\_offset.py} --- analytical prediction of the offset per measurement.
+\item \texttt{verify\_norm\_general\_d.py} --- extends the \S\ref{subsec:normverification} comparison to general squarefree classes via exact finite-$K$ row means; validated against the $d = 1$ streaming computation.
+\item \texttt{asymptotic\_constants.py} --- high-precision evaluation of the asymptotic constants up to $10^6$ primes.
+\item \texttt{hl\_boost.py} --- primorial-anchor check of \S\ref{subsec:primorial}.
+\end{itemize}
+
+\medskip
+Total runtime to reproduce the column-norm measurements through $P = 30000$: approximately 24 hours on the workstation described above (16 cores); the $P = 50000$ cells require additional days per cell. The algorithm benchmarks of \S\ref{subsec:speedup} reproduce in under two hours.
+
+\section*{Acknowledgments}
+
+The author used a large-language-model assistant---Anthropic's Claude Opus 4.6 (2025--2026)---for two purposes: drafting and refactoring Python code, which the author then ran on the author's own hardware and checked against independent computation; and improving the exposition of the manuscript. The tool was not used to generate research data, numerical results, or figures. All mathematical claims, numerical results, references, and conclusions were verified by the author, who retains full responsibility for the content.
+
+\begin{thebibliography}{10}
+
+\bibitem{BatemanHorn1962}
+P.~T. Bateman and R.~A. Horn, \emph{A heuristic asymptotic formula concerning the distribution of prime numbers}, Mathematics of Computation \textbf{16} (1962), 363--367.
+
+\bibitem{Cohen1998}
+H.~Cohen, \emph{High precision computation of Hardy--Littlewood constants}, preprint, Laboratoire A2X, Universit\'e Bordeaux I, 1998. Available at \texttt{https://oeis.org/A221712/a221712.pdf} (hosted by the OEIS with permission).
+
+\bibitem{HardyLittlewood1923}
+G.~H. Hardy and J.~E. Littlewood, \emph{Some problems of ``Partitio numerorum''; III: On the expression of a number as a sum of primes}, Acta Mathematica \textbf{44} (1923), 1--70.
+
+\bibitem{Tenenbaum2015}
+G.~Tenenbaum, \emph{Introduction to Analytic and Probabilistic Number Theory}, 3rd ed., Graduate Studies in Mathematics 163, American Mathematical Society, 2015.
+
+\bibitem{Davenport2000}
+H.~Davenport, \emph{Multiplicative Number Theory}, 3rd ed., Graduate Texts in Mathematics 74, Springer, 2000.
+
+\bibitem{IwaniecKowalski2004}
+H.~Iwaniec and E.~Kowalski, \emph{Analytic Number Theory}, AMS Colloquium Publications 53, American Mathematical Society, 2004.
+
+\bibitem{CrandallPomerance2005}
+R.~Crandall and C.~Pomerance, \emph{Prime Numbers: A Computational Perspective}, 2nd ed., Springer, 2005.
+
+\bibitem{Engelsma}
+T.~J. Engelsma, \emph{Permissible patterns} (tables of minimal-diameter admissible $k$-tuples), online tables, \texttt{http://www.opertech.com/primes/k-tuples.html} (accessed June 2026).
+
+\end{thebibliography}
+
+\end{document}
